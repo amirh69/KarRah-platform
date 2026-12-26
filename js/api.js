@@ -83,7 +83,7 @@ export async function loadAudit() { const { data, error } = await sb.from('audit
 
 // ───── پشتیبان‌گیری (JSON، فقط چیزی که RLS به این کاربر نشان می‌دهد) ─────
 export async function backupAll(onProgress) {
-  const names = ['inventory_items', 'inventory_moves', 'organizations', 'profiles', 'roles', 'task_statuses', 'projects', 'tasks', 'task_deps', 'task_comments', 'task_attachments', 'workflows', 'workflow_stages', 'workflow_transitions', 'workflow_instances', 'workflow_history', 'audit_logs'];
+  const names = ['inventory_items', 'inventory_moves', 'organizations', 'profiles', 'roles', 'task_statuses', 'projects', 'project_delete_requests', 'project_docs', 'project_doc_access', 'doc_delete_requests', 'project_needs', 'requests', 'tasks', 'task_deps', 'task_comments', 'task_attachments', 'workflows', 'workflow_stages', 'workflow_transitions', 'workflow_instances', 'workflow_history', 'audit_logs'];
   const out = { app: 'karrah-platform', created: new Date().toISOString(), note: 'حساب‌های ورود (رمزها) در Supabase Auth هستند و در این فایل نیستند؛ خود فایل‌های پیوست هم نیستند، فقط نام و مسیرشان.', tables: {} };
   for (const n of names) {
     const rows = []; let from = 0;
@@ -101,8 +101,19 @@ export async function loadMoves(itemId) { const { data, error } = await sb.from(
 
 // ───── پروژه‌ها و وابستگی ─────
 export async function loadProjects() { const { data, error } = await sb.from('projects').select('*').order('created_at'); fail(error); return data; }
-export async function saveProject(p) { const row = { name: p.name, description: p.description || '', status: p.status || 'active', lead_id: p.lead_id || null }; const { error } = p.id ? await sb.from('projects').update(row).eq('id', p.id) : await sb.from('projects').insert(row); fail(error); }
-export async function deleteProject(id) { const { error } = await sb.from('projects').delete().eq('id', id); fail(error); }
+export async function saveProject(p) { const row = { name: p.name, description: p.description || '', lead_id: p.lead_id || null, kind: p.kind || null, fields: p.fields || {} }; const { error } = p.id ? await sb.from('projects').update(row).eq('id', p.id) : await sb.from('projects').insert(row); fail(error); }
+export async function loadNeeds() { const { data, error } = await sb.from('project_needs').select('*').order('created_at'); fail(error); return data; }
+export async function needsStatus() { const { data, error } = await sb.rpc('needs_status'); fail(error); return data || []; }
+export async function saveNeed(n) { const row = { project_id: n.project_id, kind: n.kind, name: n.name, qty: n.qty, unit: n.unit || '' }; const { error } = n.id ? await sb.from('project_needs').update(row).eq('id', n.id) : await sb.from('project_needs').insert(row); fail(error); }
+export async function deleteNeed(id) { const { error } = await sb.from('project_needs').delete().eq('id', id); fail(error); }
+export async function loadRequests() { const { data, error } = await sb.from('requests').select('*').order('created_at', { ascending: false }); fail(error); return data; }
+export async function createRequest(r) { const { error } = await sb.from('requests').insert({ kind: r.kind, title: r.title, note: r.note || '', recipient_id: r.recipient_id, project_id: r.project_id || null, blocks_task_id: r.blocks_task_id || null }); fail(error); }
+export async function decideRequest(id, accept, reason) { const { error } = await sb.rpc('decide_request', { p_request: id, p_accept: accept, p_reason: reason || '' }); fail(error); }
+export async function deleteRequest(id) { const { error } = await sb.from('requests').delete().eq('id', id); fail(error); }
+export async function loadDeleteRequests() { const { data, error } = await sb.from('project_delete_requests').select('*').order('created_at', { ascending: false }); fail(error); return data; }
+export async function requestProjectDelete(id) { const { data, error } = await sb.rpc('project_request_delete', { pid: id }); fail(error); return data; }
+export async function decideProjectDelete(rid, approve) { const { error } = await sb.rpc('project_decide_delete', { rid, approve }); fail(error); }
+export async function restoreProject(id, lead) { const { error } = await sb.rpc('project_restore', { pid: id, new_lead: lead || null }); fail(error); }
 export async function loadDeps() { const { data, error } = await sb.from('task_deps').select('task_id,depends_on_id'); fail(error); return data; }
 export async function addDep(taskId, dependsOn) { const { error } = await sb.from('task_deps').insert({ task_id: taskId, depends_on_id: dependsOn }); fail(error); }
 export async function removeDep(taskId, dependsOn) { const { error } = await sb.from('task_deps').delete().eq('task_id', taskId).eq('depends_on_id', dependsOn); fail(error); }
@@ -128,6 +139,23 @@ export async function cancelInstance(inst, note) { const { error } = await sb.rp
 
 export function subscribe(onChange) {
   const ch = sb.channel('karrah');
-  for (const t of ['tasks', 'task_statuses', 'roles', 'profiles', 'task_comments', 'workflows', 'workflow_stages', 'workflow_transitions', 'workflow_instances', 'projects', 'task_deps', 'inventory_items']) ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => onChange(t));
+  for (const t of ['tasks', 'task_statuses', 'roles', 'profiles', 'task_comments', 'workflows', 'workflow_stages', 'workflow_transitions', 'workflow_instances', 'projects', 'project_delete_requests', 'project_docs', 'project_doc_access', 'doc_delete_requests', 'project_needs', 'requests', 'task_deps', 'inventory_items']) ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => onChange(t));
   ch.subscribe(); return () => sb.removeChannel(ch);
 }
+
+// ───── اسناد پروژه (سطل خصوصی project_docs؛ مسیر <سازمان>/<پروژه>/<uuid>.<پسوند>) ─────
+export async function loadDocs() {
+  const [a, b, c] = await Promise.all([sb.from('project_docs').select('*').order('created_at', { ascending: false }), sb.from('project_doc_access').select('*'), sb.from('doc_delete_requests').select('*').order('created_at', { ascending: false })]);
+  fail(a.error); fail(b.error); fail(c.error); return { docs: a.data, access: b.data, reqs: c.data };
+}
+export async function uploadDoc(orgId, projectId, file) {
+  const ext = (file.name.match(/\.([A-Za-z0-9]{1,8})$/) || [, 'bin'])[1].toLowerCase();
+  const path = `${orgId}/${projectId}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await sb.storage.from('project_docs').upload(path, file, { contentType: file.type, upsert: false }); fail(error);
+  const { error: e2 } = await sb.from('project_docs').insert({ project_id: projectId, name: file.name.slice(0, 200), mime: file.type, size_bytes: file.size, path });
+  if (e2) { await sb.storage.from('project_docs').remove([path]); fail(e2); }
+}
+export async function docUrl(path) { const { data, error } = await sb.storage.from('project_docs').createSignedUrl(path, 300); fail(error); return data.signedUrl; }
+export async function setDocAccess(pid, ids) { const { error } = await sb.rpc('doc_access_set', { pid, ids }); fail(error); }
+export async function requestDocDelete(d) { const { data, error } = await sb.rpc('doc_request_delete', { did: d.id }); fail(error); if (data === 'deleted') await sb.storage.from('project_docs').remove([d.path]); return data; }
+export async function decideDocDelete(r, approve) { const { error } = await sb.rpc('doc_decide_delete', { rid: r.id, approve }); fail(error); if (approve && r.doc_path) await sb.storage.from('project_docs').remove([r.doc_path]); }
