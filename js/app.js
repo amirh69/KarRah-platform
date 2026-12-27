@@ -96,7 +96,7 @@ async function boot() {
 const isLate = (t) => t.due_date && t.due_date < todayIso() && !['done', 'rejected'].includes(stOf(t.status_id)?.category);
 const PL = () => S.me?.org?.settings?.project_label || 'پروژه', PLs = () => S.me?.org?.settings?.project_plural || 'پروژه‌ها';
 const ACT = () => S.me?.org?.settings?.activity_types || [], HID = () => S.me?.org?.settings?.hidden_tabs || [], tabOn = (k) => !HID().includes(k);
-const kindOf = (p) => p?.kind || (ACT().length === 1 ? ACT()[0] : null), kindName = (k) => TEMPLATES[k]?.proj?.[0] || '';
+const kindOf = (p) => p?.kind || (ACT().length === 1 ? ACT()[0] : null), kindName = (k) => { const n = TEMPLATES[k]?.proj?.[0] || ''; return n && ACT().filter((x) => TEMPLATES[x]?.proj?.[0] === n).length > 1 ? `${n} (${TEMPLATES[k].label})` : n; };
 const pDefs = (k) => (S.me?.org?.settings?.project_fields || []).filter((d) => !d.kind || d.kind === k);
 const PLnew = () => (PL() === 'پروژه' ? 'پروژهٔ' : PL()) + ' جدید';
 const who = (t) => (t.unassigned ? 'بدون انجام‌دهنده' : nameOf(t.assignee_id));
